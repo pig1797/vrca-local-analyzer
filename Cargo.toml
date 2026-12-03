@@ -1,6 +1,6 @@
 [package]
 name = "vrca-reverse-unlocker"
-version = "3.0.2"
+version = "3.0.3"
 edition = "2021"
 description = "Sink-driven reverse password solver and surgical lock remover for VRChat Avatars (.vrca)"
 license = "AGPL-3.0-only"

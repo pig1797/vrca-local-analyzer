@@ -705,10 +705,10 @@ fn max_incoming_distinct_params(m: &ControllerMachine, target: usize) -> usize {
     best
 }
 
-fn compute_subtree_vertex_counts(model: &AvatarBundleModel) -> (u64, HashMap<u32, u64>) {
+fn compute_subtree_vertex_counts(model: &AvatarBundleModel) -> (u64, HashMap<u32, (u64, usize)>) {
     let mut tf_to_parent: HashMap<i64, i64> = HashMap::new();
     let mut tf_to_hash: HashMap<i64, u32> = HashMap::new();
-    let mut renderer_tfs: Vec<(i64, u64)> = Vec::new();
+    let mut renderer_tfs: Vec<(i64, u64, usize)> = Vec::new();
     let mut total_verts = 0u64;
     for nodes in model.hierarchy.values() {
         for n in nodes {
@@ -718,17 +718,19 @@ fn compute_subtree_vertex_counts(model: &AvatarBundleModel) -> (u64, HashMap<u32
                 if r.vertex_count > 0 {
                     let vc = r.vertex_count as u64;
                     total_verts = total_verts.saturating_add(vc);
-                    renderer_tfs.push((n.transform_id, vc));
+                    renderer_tfs.push((n.transform_id, vc, r.bone_count));
                 }
             }
         }
     }
-    let mut out: HashMap<u32, u64> = HashMap::new();
-    for (mut tf, vc) in renderer_tfs {
+    let mut out: HashMap<u32, (u64, usize)> = HashMap::new();
+    for (mut tf, vc, bc) in renderer_tfs {
         let mut hops = 0usize;
         while hops < 32 {
             if let Some(&h) = tf_to_hash.get(&tf) {
-                *out.entry(h).or_insert(0) += vc;
+                let e = out.entry(h).or_insert((0, 0));
+                e.0 = e.0.saturating_add(vc);
+                e.1 = e.1.max(bc);
             }
             match tf_to_parent.get(&tf).copied() {
                 Some(p) if p != 0 && p != tf => {
@@ -764,7 +766,7 @@ fn state_visual_polarities(m: &ControllerMachine, st_idx: usize) -> HashMap<(u32
 fn state_has_visual_lock_diff(
     model: &AvatarBundleModel,
     total_avatar_verts: u64,
-    subtree_verts: &HashMap<u32, u64>,
+    subtree_verts: &HashMap<u32, (u64, usize)>,
     start_pols: &HashMap<(u32, bool), bool>,
     st: &crate::vrca_model::ControllerState,
 ) -> bool {
@@ -776,7 +778,7 @@ fn state_has_visual_lock_diff(
         if w.path_hash == 0 {
             continue;
         }
-        let Some(&sv) = subtree_verts.get(&w.path_hash) else {
+        let Some(&(sv, _)) = subtree_verts.get(&w.path_hash) else {
             continue;
         };
         if sv == 0 {
@@ -832,7 +834,7 @@ fn state_has_visual_lock_diff(
             if is_bs || target_written.contains(&(ph, false)) {
                 continue;
             }
-            let Some(&sv) = subtree_verts.get(&ph) else {
+            let Some(&(sv, _)) = subtree_verts.get(&ph) else {
                 continue;
             };
             if sv == 0 {
@@ -2425,6 +2427,21 @@ fn verify_and_format(
     }
     if seq.len() < 2 {
         return None;
+    }
+
+    if effect_kind != "LocomotionLock" && !hold_traps && seq.len() <= 3 {
+        let rev: Vec<usize> = seq.iter().copied().rev().collect();
+        if rev != seq && replay(&rev) {
+            for &ai in &seq {
+                if actions[ai].control_type == 102 {
+                    let mut toggled_off = seq.clone();
+                    toggled_off.push(ai);
+                    if !replay(&toggled_off) {
+                        return None;
+                    }
+                }
+            }
+        }
     }
 
     let mut neg_rejections = 0usize;
