@@ -7,7 +7,7 @@
 直接下载单文件版：[VRCA-ReverseUnlocker.exe（约 2.17 MiB）](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe) · [查看所有版本](https://github.com/pig1797/vrca-local-analyzer/releases)
 
 - 当前版本：2.0.0
-- SHA-256：A7ADA48D9F80AFCC51D307ABD362A315C30BE80B448F696BCFF96343DB02CD8D
+- SHA-256：8DC0D280BE981904A86B8BBC17E2F4DD7F2383C5697C333195C78D31775BF355
 - 运行环境：Windows 10 / 11 x64（调用系统内置 Microsoft Edge WebView2 Runtime，无需安装 Python 或额外 DLL）
 
 ### 基本步骤

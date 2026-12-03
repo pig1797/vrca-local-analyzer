@@ -367,10 +367,78 @@ impl SliceVm {
             }
         }
 
-        let goal_conjunctions: Vec<Vec<(usize, i32, f32)>> = raw_edge_conjunctions
-            .into_iter()
-            .map(|raw| sort_conjunction_along_copy(raw, &copy_prev, &copy_next))
-            .collect();
+        let mut goal_conjunctions: Vec<Vec<(usize, i32, f32)>> = Vec::new();
+        for (pos, &(c_idx, m_idx)) in slice.sliced_machines.iter().enumerate() {
+            let m = &model.controllers[c_idx].machines[m_idx];
+            if m.states.len() < 4 || m.states.len() > 64 {
+                continue;
+            }
+
+            let mut ext_targets: HashSet<usize> =
+                goal_states.get(&pos).cloned().unwrap_or_default();
+            if ext_targets.is_empty() {
+                let mut ext_wanted_pols: HashSet<(&str, i32)> = HashSet::new();
+                for (opos, &(oc_idx, om_idx)) in slice.sliced_machines.iter().enumerate() {
+                    if opos == pos {
+                        continue;
+                    }
+                    let Some(og) = goal_states.get(&opos) else {
+                        continue;
+                    };
+                    let om = &model.controllers[oc_idx].machines[om_idx];
+                    for tr in om
+                        .any_transitions
+                        .iter()
+                        .chain(om.states.iter().flat_map(|s| s.transitions.iter()))
+                    {
+                        if tr.dest_state.map(|d| og.contains(&d)).unwrap_or(false) {
+                            for c in &tr.conditions {
+                                if c.mode != 5 && !c.param_name.is_empty() && c.param_name != "IsLocal" {
+                                    let pol = if c.mode == 1
+                                        || (c.mode == 6 && c.threshold > 0.5)
+                                        || (c.mode == 3 && c.threshold >= 0.0)
+                                    {
+                                        1
+                                    } else {
+                                        0
+                                    };
+                                    ext_wanted_pols.insert((&c.param_name, pol));
+                                }
+                            }
+                        }
+                    }
+                }
+                for st in &m.states {
+                    if st.index == m.default_state || st.driver_ops.len() > 24 {
+                        continue;
+                    }
+                    let writes_ext = st.driver_ops.iter().any(|op| {
+                        op.op_type == 0
+                            && ((ext_wanted_pols.contains(&(op.dest_name.as_str(), 1))
+                                && op.value > 0.5)
+                                || (ext_wanted_pols.contains(&(op.dest_name.as_str(), 0))
+                                    && op.value <= 0.5))
+                    });
+                    if writes_ext {
+                        ext_targets.insert(st.index);
+                    }
+                }
+            }
+            if !ext_targets.is_empty() {
+                let sym_conjs = extract_comparator_path_conjunctions(
+                    m,
+                    &ext_targets,
+                    &param_idx,
+                    &initial_params,
+                );
+                for sc in sym_conjs {
+                    goal_conjunctions.push(sort_conjunction_along_copy(sc, &copy_prev, &copy_next));
+                }
+            }
+        }
+        for raw in raw_edge_conjunctions {
+            goal_conjunctions.push(sort_conjunction_along_copy(raw, &copy_prev, &copy_next));
+        }
 
         let mut backward_dist = Vec::with_capacity(slice.sliced_machines.len());
         for (pos, &(c_idx, m_idx)) in slice.sliced_machines.iter().enumerate() {
@@ -670,6 +738,7 @@ impl SliceVm {
     fn settle_instant(&self, snap: &mut VmSnapshot, max_ticks: usize) {
         let n_m = self.compiled.len();
         let mut fired_uncond: Vec<HashSet<(usize, usize)>> = vec![HashSet::new(); n_m];
+        let mut fired_any: Vec<HashSet<usize>> = vec![HashSet::new(); n_m];
         for _ in 0..max_ticks {
             let mut any_changed = self.eval_time_param_aaps(snap);
             for (pos, m) in self.compiled.iter().enumerate() {
@@ -682,8 +751,10 @@ impl SliceVm {
                     }
                     if !tr.has_exit_time
                         && !tr.conditions.is_empty()
+                        && !fired_any[pos].contains(&tr.dest_state)
                         && Self::conds_hold(&tr.conditions, &snap.params)
                     {
+                        fired_any[pos].insert(tr.dest_state);
                         next_state = Some(tr.dest_state);
                         break;
                     }
@@ -837,7 +908,7 @@ impl SliceVm {
             if act.binding.control_type == 101 {
 
                 snap.params[p_i] = act.effective_value;
-                self.settle_instant(&mut snap, 16);
+                self.settle_instant(&mut snap, 24);
                 if release_button {
                     snap.params[p_i] = 0.0;
                     self.settle_cycle_ex(&mut snap, hold_timed_traps);
@@ -952,6 +1023,183 @@ impl SliceVm {
             reached_transient_goals: snap.reached_transient_goals,
         }
     }
+}
+
+fn extract_comparator_path_conjunctions(
+    m: &ControllerMachine,
+    targets: &HashSet<usize>,
+    param_idx: &HashMap<String, usize>,
+    initial_params: &[f32],
+) -> Vec<Vec<(usize, i32, f32)>> {
+    use std::collections::BTreeMap;
+
+    let mut self_written: HashSet<usize> = HashSet::new();
+    for st in &m.states {
+        for op in &st.driver_ops {
+            if op.op_type == 0 {
+                if let Some(&pi) = param_idx.get(&op.dest_name) {
+                    self_written.insert(pi);
+                }
+            }
+        }
+    }
+    if self_written.is_empty() {
+        return Vec::new();
+    }
+
+    let mut cur_st = m.default_state;
+    let mut local_p = initial_params.to_vec();
+    for _ in 0..8 {
+        if let Some(st) = m.states.get(cur_st) {
+            for op in &st.driver_ops {
+                if op.op_type == 0 {
+                    if let Some(&pi) = param_idx.get(&op.dest_name) {
+                        local_p[pi] = op.value;
+                    }
+                }
+            }
+            let mut moved = false;
+            for tr in &st.transitions {
+                let Some(dst) = tr.dest_state else { continue };
+                if dst == cur_st || tr.has_exit_time {
+                    continue;
+                }
+                let holds = tr.conditions.iter().all(|c| {
+                    if c.mode == 5 {
+                        return true;
+                    }
+                    let val = param_idx.get(&c.param_name).map(|&i| local_p[i]).unwrap_or(0.0);
+                    eval_condition_scalar(c.mode, val, c.threshold)
+                });
+                if holds {
+                    cur_st = dst;
+                    moved = true;
+                    break;
+                }
+            }
+            if !moved {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    if targets.contains(&cur_st) {
+        return Vec::new();
+    }
+
+    let mut stack: Vec<(usize, u64, BTreeMap<usize, (f32, f32)>, usize)> = Vec::new();
+    let mut visited: HashSet<(usize, Vec<(usize, i32, i32)>)> = HashSet::new();
+    let init_mask = if cur_st < 64 { 1u64 << cur_st } else { 0 };
+    stack.push((cur_st, init_mask, BTreeMap::new(), 0));
+    visited.insert((cur_st, Vec::new()));
+
+    let mut out = Vec::new();
+    let mut expanded = 0usize;
+    while let Some((st_idx, path_mask, intervals, depth)) = stack.pop() {
+        if depth >= 14 || expanded >= 65_536 || out.len() >= 8 {
+            break;
+        }
+        expanded += 1;
+        let Some(st) = m.states.get(st_idx) else {
+            continue;
+        };
+
+        let mut st_self_vals: HashMap<usize, f32> = HashMap::new();
+        for op in &st.driver_ops {
+            if op.op_type == 0 {
+                if let Some(&pi) = param_idx.get(&op.dest_name) {
+                    st_self_vals.insert(pi, op.value);
+                }
+            }
+        }
+
+        for tr in st.transitions.iter().rev() {
+            let Some(dst) = tr.dest_state else { continue };
+            if dst == st_idx || (dst < 64 && (path_mask & (1u64 << dst)) != 0) {
+                continue;
+            }
+            let mut next_iv = intervals.clone();
+            let mut feasible = true;
+            for c in &tr.conditions {
+                if c.mode == 5 || c.param_name == "IsLocal" {
+                    continue;
+                }
+                let Some(&pi) = param_idx.get(&c.param_name) else {
+                    continue;
+                };
+                if self_written.contains(&pi) {
+                    let sv = st_self_vals
+                        .get(&pi)
+                        .copied()
+                        .unwrap_or_else(|| initial_params.get(pi).copied().unwrap_or(0.0));
+                    if !eval_condition_scalar(c.mode, sv, c.threshold) {
+                        feasible = false;
+                        break;
+                    }
+                    continue;
+                }
+                let entry = next_iv
+                    .entry(pi)
+                    .or_insert((f32::NEG_INFINITY, f32::INFINITY));
+                match c.mode {
+                    1 => entry.0 = entry.0.max(0.5),
+                    2 => entry.1 = entry.1.min(0.5),
+                    3 => entry.0 = entry.0.max(c.threshold + 1e-4),
+                    4 => entry.1 = entry.1.min(c.threshold - 1e-4),
+                    6 => {
+                        entry.0 = entry.0.max(c.threshold);
+                        entry.1 = entry.1.min(c.threshold);
+                    }
+                    _ => {}
+                }
+                if entry.0 > entry.1 {
+                    feasible = false;
+                    break;
+                }
+                if entry.0.is_finite() && entry.1.is_finite() && entry.0.ceil() > entry.1.floor() {
+                    feasible = false;
+                    break;
+                }
+            }
+            if !feasible {
+                continue;
+            }
+            if targets.contains(&dst) {
+                let mut conj = Vec::new();
+                for (&pi, &(lo, hi)) in &next_iv {
+                    if lo.is_finite() && hi.is_finite() {
+                        let target_v = ((lo + hi) * 0.5).round();
+                        conj.push((pi, 6, target_v));
+                    } else if lo.is_finite() {
+                        conj.push((pi, 3, lo - 1e-4));
+                    } else if hi.is_finite() {
+                        conj.push((pi, 4, hi + 1e-4));
+                    }
+                }
+                if conj.len() >= 2 {
+                    out.push(conj);
+                    if out.len() >= 8 {
+                        break;
+                    }
+                }
+                continue;
+            }
+            let sig: Vec<(usize, i32, i32)> = next_iv
+                .iter()
+                .map(|(&k, &(lo, hi))| {
+                    let qlo = if lo.is_finite() { (lo * 10.0).round() as i32 } else { i32::MIN };
+                    let qhi = if hi.is_finite() { (hi * 10.0).round() as i32 } else { i32::MAX };
+                    (k, qlo, qhi)
+                })
+                .collect();
+            if visited.insert((dst, sig)) {
+                let next_mask = if dst < 64 { path_mask | (1u64 << dst) } else { path_mask };
+                stack.push((dst, next_mask, next_iv, depth + 1));
+            }
+        }
+    }
+    out
 }
 
 fn sort_conjunction_along_copy(
@@ -1244,6 +1492,258 @@ fn try_solve_direct_conjunction(
     None
 }
 
+fn try_solve_guided_slot_sequence(
+    vm: &SliceVm,
+    boot: &VmSnapshot,
+    actions: &[CandidateAction],
+    allowed_indices: &[usize],
+    release_btn: bool,
+    hold_timed_traps: bool,
+) -> Option<Vec<usize>> {
+    if vm.goal_conjunctions.is_empty() || vm.is_goal_reached(boot) {
+        return None;
+    }
+    for conj in vm.goal_conjunctions.iter().take(32) {
+        if conj.len() < 2 {
+            continue;
+        }
+        let mut cur = boot.clone();
+        let mut seq = Vec::new();
+        let mut visited_keys = HashSet::new();
+        visited_keys.insert(vm.state_key(&cur));
+
+        for _step in 0..12 {
+            let cur_sat: Vec<bool> = conj
+                .iter()
+                .map(|&(pi, mode, th)| eval_condition_scalar(mode, cur.params[pi], th))
+                .collect();
+
+            let mut best: Option<(i32, usize, VmSnapshot)> = None;
+            for &act_idx in allowed_indices {
+                let nxt = vm.apply_action_ex(&cur, &actions[act_idx], release_btn, hold_timed_traps);
+                if vm.is_goal_reached(&nxt) {
+                    seq.push(act_idx);
+                    let min_sol = prune_to_minimal_sequence_ex(
+                        vm,
+                        boot,
+                        actions,
+                        &seq,
+                        release_btn,
+                        hold_timed_traps,
+                    );
+                    if min_sol.len() >= 2 {
+                        return Some(min_sol);
+                    }
+                    return Some(seq);
+                }
+                let k = vm.state_key(&nxt);
+                if visited_keys.contains(&k) {
+                    continue;
+                }
+                let mut gained = 0i32;
+                let mut lost = 0i32;
+                for (ci, &(pi, mode, th)) in conj.iter().enumerate() {
+                    let now_ok = eval_condition_scalar(mode, nxt.params[pi], th);
+                    if now_ok && !cur_sat[ci] {
+                        gained += 1;
+                    } else if !now_ok && cur_sat[ci] {
+                        lost += 1;
+                    }
+                }
+                let params_changed = cur
+                    .params
+                    .iter()
+                    .zip(nxt.params.iter())
+                    .filter(|(a, b)| (*a - *b).abs() > 1e-4)
+                    .count() as i32;
+                let score = gained * 1000 - lost * 2500 + params_changed.min(4) * 5 - vm.heuristic_cost(&nxt);
+                if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
+                    best = Some((score, act_idx, nxt));
+                }
+            }
+            let Some((_, best_act, best_nxt)) = best else {
+                break;
+            };
+            visited_keys.insert(vm.state_key(&best_nxt));
+            seq.push(best_act);
+            cur = best_nxt;
+        }
+    }
+    None
+}
+
+pub fn solve_submenu_maze_passwords(model: &AvatarBundleModel) -> Vec<SolvedCandidate> {
+    if model.menus.is_empty() || model.root_menu_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let mut menu_route_by_id: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut q: VecDeque<(i64, Vec<String>)> = VecDeque::new();
+    for &rid in &model.root_menu_ids {
+        if model.menus.contains_key(&rid) && !menu_route_by_id.contains_key(&rid) {
+            menu_route_by_id.insert(rid, Vec::new());
+            q.push_back((rid, Vec::new()));
+        }
+    }
+    while let Some((mid, crumb)) = q.pop_front() {
+        let Some(menu) = model.menus.get(&mid) else {
+            continue;
+        };
+        for c in &menu.controls {
+            if c.control_type == 103 && c.submenu_id != 0 && !menu_route_by_id.contains_key(&c.submenu_id) {
+                let mut nc = crumb.clone();
+                let lbl = crate::sink_slicer::sanitize_ui_label(&c.name, "子菜单");
+                nc.push(lbl);
+                menu_route_by_id.insert(c.submenu_id, nc.clone());
+                q.push_back((c.submenu_id, nc));
+            }
+        }
+    }
+
+    let analyze_maze_node = |mid: i64| -> Option<(usize, Vec<(usize, i64)>)> {
+        let menu = model.menus.get(&mid)?;
+        let subs: Vec<(usize, i64)> = menu
+            .controls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.control_type == 103 && c.submenu_id != 0)
+            .map(|(i, c)| (i, c.submenu_id))
+            .collect();
+        if subs.len() < 4 {
+            return None;
+        }
+        let mut target_counts: HashMap<i64, usize> = HashMap::new();
+        for &(_, sub_id) in &subs {
+            *target_counts.entry(sub_id).or_insert(0) += 1;
+        }
+        let (&decoy_id, &decoy_cnt) = target_counts.iter().max_by_key(|&(_, &cnt)| cnt)?;
+        if decoy_cnt < 3 {
+            return None;
+        }
+        let advancing: Vec<(usize, i64)> = subs
+            .into_iter()
+            .filter(|&(_, sid)| sid != decoy_id)
+            .collect();
+        if advancing.is_empty() || advancing.len() > 2 {
+            return None;
+        }
+        Some((decoy_cnt, advancing))
+    };
+
+    let maze_nodes: HashSet<i64> = menu_route_by_id
+        .keys()
+        .copied()
+        .filter(|&mid| analyze_maze_node(mid).is_some())
+        .collect();
+    if maze_nodes.len() < 3 {
+        return Vec::new();
+    }
+    let mut non_entry: HashSet<i64> = HashSet::new();
+    for &mid in &maze_nodes {
+        if let Some((_, adv)) = analyze_maze_node(mid) {
+            for (_, next_id) in adv {
+                if maze_nodes.contains(&next_id) {
+                    non_entry.insert(next_id);
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut entry_ids: Vec<i64> = maze_nodes
+        .iter()
+        .copied()
+        .filter(|id| !non_entry.contains(id))
+        .collect();
+    entry_ids.sort_unstable();
+
+    for entry_id in entry_ids {
+        let base_crumb = menu_route_by_id.get(&entry_id).cloned().unwrap_or_default();
+        let mut cur_id = entry_id;
+        let mut cur_crumb = base_crumb.clone();
+        let mut visited_chain: HashSet<i64> = HashSet::new();
+        let mut steps: Vec<PasswordStep> = Vec::new();
+        let mut tokens: Vec<String> = Vec::new();
+        let mut neg_rejects = 0usize;
+
+        while visited_chain.insert(cur_id) && steps.len() < 16 {
+            let Some((decoy_cnt, advancing)) = analyze_maze_node(cur_id) else {
+                break;
+            };
+            let Some(menu) = model.menus.get(&cur_id) else {
+                break;
+            };
+
+            let chosen = advancing
+                .iter()
+                .copied()
+                .find(|&(_, nid)| maze_nodes.contains(&nid) && !visited_chain.contains(&nid))
+                .or_else(|| {
+                    advancing.iter().copied().find(|&(ci, nid)| {
+                        !menu.controls[ci].parameter.is_empty()
+                            || model
+                                .menus
+                                .get(&nid)
+                                .map(|nm| !nm.controls.is_empty())
+                                .unwrap_or(false)
+                    })
+                });
+            let Some((ctl_idx, next_id)) = chosen else {
+                break;
+            };
+            let ctl = &menu.controls[ctl_idx];
+            let lbl = crate::sink_slicer::sanitize_ui_label(&ctl.name, &format!("第{}项", ctl_idx + 1));
+            tokens.push(lbl.clone());
+            steps.push(PasswordStep {
+                menu_path_id: cur_id,
+                menu_name: crate::sink_slicer::sanitize_ui_label(&menu.name, "子菜单"),
+                breadcrumb: cur_crumb.clone(),
+                control_index: ctl_idx,
+                label: lbl.clone(),
+                parameter: ctl.parameter.clone(),
+                value: ctl.value,
+                control_type: ctl.control_type,
+            });
+            neg_rejects += decoy_cnt;
+            cur_crumb.push(lbl);
+            cur_id = next_id;
+            if !maze_nodes.contains(&cur_id) {
+                break;
+            }
+        }
+
+        if steps.len() >= 3 {
+            let display_code = if tokens.iter().all(|t| t.chars().count() == 1) {
+                tokens.join("")
+            } else {
+                tokens.join(" → ")
+            };
+            let menu_route = if base_crumb.is_empty() {
+                "主菜单".to_string()
+            } else {
+                format!("主菜单 → {}", base_crumb.join(" → "))
+            };
+            let entry_name = model
+                .menus
+                .get(&entry_id)
+                .map(|m| crate::sink_slicer::sanitize_ui_label(&m.name, "密码菜单"))
+                .unwrap_or_else(|| "密码菜单".to_string());
+            out.push(SolvedCandidate {
+                display_code,
+                menu_route,
+                menu_name: entry_name,
+                steps,
+                confidence: "high".to_string(),
+                method: "菜单树拓扑分析 (嵌套子菜单迷宫锁)".to_string(),
+                requires_contact_prepulse: None,
+                verified_negative_rejections: neg_rejects,
+            });
+        }
+    }
+
+    out
+}
+
 pub fn solve_slice_passwords(
     model: &AvatarBundleModel,
     slice: &BackwardSlice,
@@ -1338,7 +1838,12 @@ fn solve_single_slice(
         }
     }
 
-    if actions.len() <= 96 {
+    if actions.len() <= 32 {
+        let all_g: Vec<usize> = (0..actions.len()).collect();
+        if seen_groups.insert(all_g.clone()) {
+            menu_groups.insert(0, all_g);
+        }
+    } else if actions.len() <= 96 {
         let all_g: Vec<usize> = (0..actions.len()).collect();
         if seen_groups.insert(all_g.clone()) {
             menu_groups.push(all_g);
@@ -1350,16 +1855,27 @@ fn solve_single_slice(
 
     {
         let normal_boot = vm.boot_snapshot(None);
-        for &release_btn in &[false, true] {
+        for &release_btn in &[true, false] {
             for group_indices in &menu_groups {
-                if let Some(seq) = try_solve_direct_conjunction(
+                let fast_seq = try_solve_direct_conjunction(
                     &vm,
                     &normal_boot,
                     &actions,
                     group_indices,
                     release_btn,
                     false,
-                ) {
+                )
+                .or_else(|| {
+                    try_solve_guided_slot_sequence(
+                        &vm,
+                        &normal_boot,
+                        &actions,
+                        group_indices,
+                        release_btn,
+                        false,
+                    )
+                });
+                if let Some(seq) = fast_seq {
                     let cand = build_verified_candidate_from_boot_ex(
                         &vm,
                         &normal_boot,

@@ -2409,11 +2409,22 @@ pub fn build_backward_slice(
 
         if let Some(copies) = copy_sources.get(&param) {
             if copies.len() <= 16 {
-                for (src_param, c_idx, m_idx) in copies {
+                for &(ref src_param, c_idx, m_idx) in copies {
                     if relevant_params.insert(src_param.clone()) {
                         param_queue.push_back(src_param.clone());
                     }
-                    sliced_set.insert((*c_idx, *m_idx));
+                    let cm = &model.controllers[c_idx].machines[m_idx];
+                    if is_sync_multiplexer_or_ma_proxy(cm) {
+                        sliced_set.insert((c_idx, m_idx));
+                    } else {
+                        add_machine_to_slice(
+                            cm,
+                            (c_idx, m_idx),
+                            &mut sliced_set,
+                            &mut relevant_params,
+                            &mut param_queue,
+                        );
+                    }
                 }
             }
         }

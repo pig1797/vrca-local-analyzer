@@ -137,6 +137,12 @@ fn perform_scan_with_context(
             }
         }
     }
+    if candidates.is_empty() {
+        let maze_cands = solver_unlock::solve_submenu_maze_passwords(&model);
+        if !maze_cands.is_empty() {
+            candidates = maze_cands;
+        }
+    }
     let elapsed_ms = t0.elapsed().as_millis();
 
     let total_machines: usize = model

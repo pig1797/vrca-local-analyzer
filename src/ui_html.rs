@@ -1324,6 +1324,9 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
         const nextId = String(ctl.submenu_id);
         const subMenu = state.wheelMenus[nextId];
         if (subMenu) {
+          if (state.activeGuide && act.kind === "press_key" && act.index === h) {
+            state.guideStepIdx++;
+          }
           state.wheelStack.push({ id: state.wheelCurId, label: state.wheelCurLabel });
           state.wheelCurId = nextId;
           state.wheelCurLabel = visibleLabel(ctl.name) || visibleLabel(subMenu.name) || "子菜单";
