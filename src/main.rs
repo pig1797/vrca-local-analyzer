@@ -8,6 +8,7 @@ mod solver_unlock;
 mod typetree;
 mod ui_html;
 mod unityfs;
+mod v3_engine;
 mod vrca_model;
 
 use serde::{Deserialize, Serialize};
@@ -101,48 +102,71 @@ fn perform_scan_with_context(
     let asset = SerializedAssetFile::parse(cab.node.index, cab.node.name, cab.bytes)?;
     let model = AvatarBundleModel::extract(&asset)?;
 
-    let sinks = detect_lock_sinks(&model);
-    let selected_sinks: Vec<LockSink> = match override_sink_ids {
-        Some(ref ids) => sinks
-            .iter()
-            .filter(|s| ids.iter().any(|id| id == &s.sink_id))
-            .cloned()
-            .collect(),
-        None => sinks
-            .iter()
-            .filter(|s| s.default_selected)
-            .cloned()
-            .collect(),
-    };
-    let effective_sinks = selected_sinks;
-    let selected_sink_ids: Vec<String> = effective_sinks.iter().map(|s| s.sink_id.clone()).collect();
-
-    let slice = build_backward_slice(&model, &effective_sinks);
-    let mut candidates = solve_slice_passwords(&model, &slice);
-
-    if candidates.is_empty() && override_sink_ids.is_none() {
-        for gs in sinks
-            .iter()
-            .filter(|s| s.kind == sink_slicer::SinkKind::GateLatchMachine && s.confidence == "high")
-        {
-            let g_slice = build_backward_slice(&model, std::slice::from_ref(gs));
-            let mut g_cands = solve_slice_passwords(&model, &g_slice);
-            for gc in &mut g_cands {
-
-                gc.confidence = "reference".to_string();
+    let (_sinks, effective_sinks, selected_sink_ids, slice, candidates) =
+        if override_sink_ids.is_none() {
+            let (v3_sinks, v3_cands) = v3_engine::analyze_v3_as_sinks_and_candidates(&model);
+            if !v3_cands.is_empty() {
+                let ids: Vec<String> = v3_sinks.iter().map(|s| s.sink_id.clone()).collect();
+                let sl = build_backward_slice(&model, &v3_sinks);
+                (v3_sinks.clone(), v3_sinks, ids, sl, v3_cands)
+            } else {
+                let sinks = detect_lock_sinks(&model);
+                let effective_sinks: Vec<LockSink> = sinks
+                    .iter()
+                    .filter(|s| s.default_selected)
+                    .cloned()
+                    .collect();
+                let selected_sink_ids: Vec<String> =
+                    effective_sinks.iter().map(|s| s.sink_id.clone()).collect();
+                let slice = build_backward_slice(&model, &effective_sinks);
+                let mut candidates = solve_slice_passwords(&model, &slice);
+                if candidates.is_empty() {
+                    for gs in sinks.iter().filter(|s| {
+                        s.kind == sink_slicer::SinkKind::GateLatchMachine
+                            && s.confidence == "high"
+                    }) {
+                        let g_slice = build_backward_slice(&model, std::slice::from_ref(gs));
+                        let mut g_cands = solve_slice_passwords(&model, &g_slice);
+                        for gc in &mut g_cands {
+                            gc.confidence = "reference".to_string();
+                        }
+                        if !g_cands.is_empty() {
+                            candidates = g_cands;
+                            break;
+                        }
+                    }
+                }
+                if candidates.is_empty() {
+                    let maze_cands = solver_unlock::solve_submenu_maze_passwords(&model);
+                    if !maze_cands.is_empty() {
+                        candidates = maze_cands;
+                    }
+                }
+                (sinks, effective_sinks, selected_sink_ids, slice, candidates)
             }
-            if !g_cands.is_empty() {
-                candidates = g_cands;
-                break;
+        } else {
+            let mut sinks = detect_lock_sinks(&model);
+            let (v3_sinks, _) = v3_engine::analyze_v3_as_sinks_and_candidates(&model);
+            for vs in v3_sinks {
+                if !sinks.iter().any(|s| {
+                    s.controller_path_id == vs.controller_path_id
+                        && s.machine_index == vs.machine_index
+                }) {
+                    sinks.push(vs);
+                }
             }
-        }
-    }
-    if candidates.is_empty() {
-        let maze_cands = solver_unlock::solve_submenu_maze_passwords(&model);
-        if !maze_cands.is_empty() {
-            candidates = maze_cands;
-        }
-    }
+            let ids = override_sink_ids.as_ref().unwrap();
+            let effective_sinks: Vec<LockSink> = sinks
+                .iter()
+                .filter(|s| ids.iter().any(|id| id == &s.sink_id))
+                .cloned()
+                .collect();
+            let selected_sink_ids: Vec<String> =
+                effective_sinks.iter().map(|s| s.sink_id.clone()).collect();
+            let slice = build_backward_slice(&model, &effective_sinks);
+            let candidates = solve_slice_passwords(&model, &slice);
+            (sinks, effective_sinks, selected_sink_ids, slice, candidates)
+        };
     let elapsed_ms = t0.elapsed().as_millis();
 
     let total_machines: usize = model
@@ -332,7 +356,15 @@ fn perform_unlock(
         .ok_or("未找到主序列化节点")?;
     let asset = SerializedAssetFile::parse(cab.node.index, cab.node.name, cab.bytes)?;
     let model = AvatarBundleModel::extract(&asset)?;
-    let all_sinks = detect_lock_sinks(&model);
+    let (v3_sinks, _) = v3_engine::analyze_v3_as_sinks_and_candidates(&model);
+    let mut all_sinks = v3_sinks;
+    for ls in detect_lock_sinks(&model) {
+        if !all_sinks.iter().any(|s| {
+            s.controller_path_id == ls.controller_path_id && s.machine_index == ls.machine_index
+        }) {
+            all_sinks.push(ls);
+        }
+    }
     if all_sinks.is_empty() {
         return Err("该模型未检出可拆除的密码锁封锁层".to_string());
     }
@@ -803,7 +835,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut wb = WindowBuilder::new()
-        .with_title("VRChat Avatar 密码分析工具 v2.0  —  [开源本机版]")
+        .with_title("VRChat Avatar 密码分析工具 v3.0  —  [开源本机版]")
         .with_inner_size(LogicalSize::new(960.0, 820.0))
         .with_min_inner_size(LogicalSize::new(820.0, 620.0));
     if let Some(icon) = load_window_icon() {
