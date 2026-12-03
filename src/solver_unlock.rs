@@ -1600,34 +1600,85 @@ pub fn solve_submenu_maze_passwords(model: &AvatarBundleModel) -> Vec<SolvedCand
         }
     }
 
+    let mut parents_of: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut has_payload: HashSet<i64> = HashSet::new();
+    let mut pq: VecDeque<i64> = VecDeque::new();
+    for (&mid, menu) in &model.menus {
+        let mut direct_payload = false;
+        for c in &menu.controls {
+            if c.control_type == 103 && c.submenu_id != 0 {
+                if c.submenu_id != mid {
+                    parents_of.entry(c.submenu_id).or_default().push(mid);
+                }
+                if !c.parameter.is_empty() {
+                    direct_payload = true;
+                }
+            } else if !c.parameter.is_empty() || !c.sub_parameters.is_empty() {
+                direct_payload = true;
+            }
+        }
+        if direct_payload && has_payload.insert(mid) {
+            pq.push_back(mid);
+        }
+    }
+    while let Some(cur) = pq.pop_front() {
+        if let Some(ps) = parents_of.get(&cur) {
+            for &p in ps {
+                if has_payload.insert(p) {
+                    pq.push_back(p);
+                }
+            }
+        }
+    }
+
     let analyze_maze_node = |mid: i64| -> Option<(usize, Vec<(usize, i64)>)> {
         let menu = model.menus.get(&mid)?;
-        let subs: Vec<(usize, i64)> = menu
+        let all_subs: Vec<(usize, i64)> = menu
             .controls
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.control_type == 103 && c.submenu_id != 0)
+            .filter(|(_, c)| c.control_type == 103)
             .map(|(i, c)| (i, c.submenu_id))
             .collect();
-        if subs.len() < 4 {
+        if all_subs.len() < 4 {
             return None;
         }
+
         let mut target_counts: HashMap<i64, usize> = HashMap::new();
-        for &(_, sub_id) in &subs {
-            *target_counts.entry(sub_id).or_insert(0) += 1;
+        for &(_, sub_id) in &all_subs {
+            if sub_id != 0 {
+                *target_counts.entry(sub_id).or_insert(0) += 1;
+            }
         }
-        let (&decoy_id, &decoy_cnt) = target_counts.iter().max_by_key(|&(_, &cnt)| cnt)?;
-        if decoy_cnt < 3 {
-            return None;
+        if let Some((&decoy_id, &decoy_cnt)) = target_counts.iter().max_by_key(|&(_, &cnt)| cnt) {
+            if decoy_cnt >= 3 {
+                let advancing: Vec<(usize, i64)> = all_subs
+                    .iter()
+                    .copied()
+                    .filter(|&(_, sid)| sid != 0 && sid != decoy_id)
+                    .collect();
+                if !advancing.is_empty() && advancing.len() <= 2 {
+                    return Some((decoy_cnt, advancing));
+                }
+            }
         }
-        let advancing: Vec<(usize, i64)> = subs
-            .into_iter()
-            .filter(|&(_, sid)| sid != decoy_id)
-            .collect();
-        if advancing.is_empty() || advancing.len() > 2 {
-            return None;
+
+        let mut live: Vec<(usize, i64)> = Vec::new();
+        let mut dead_cnt = 0usize;
+        for &(ci, sid) in &all_subs {
+            let is_live = sid != 0
+                && sid != mid
+                && (has_payload.contains(&sid) || !menu.controls[ci].parameter.is_empty());
+            if is_live {
+                live.push((ci, sid));
+            } else {
+                dead_cnt += 1;
+            }
         }
-        Some((decoy_cnt, advancing))
+        if dead_cnt >= 3 && !live.is_empty() && live.len() <= 2 {
+            return Some((dead_cnt, live));
+        }
+        None
     };
 
     let maze_nodes: HashSet<i64> = menu_route_by_id
@@ -1713,6 +1764,33 @@ pub fn solve_submenu_maze_passwords(model: &AvatarBundleModel) -> Vec<SolvedCand
         }
 
         if steps.len() >= 3 {
+
+            if let Some(leaf_menu) = model.menus.get(&cur_id) {
+                let func_ctls: Vec<(usize, &crate::vrca_model::MenuControl)> = leaf_menu
+                    .controls
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.control_type != 103 && !c.parameter.is_empty())
+                    .collect();
+                if func_ctls.len() == 1 && leaf_menu.controls.len() <= 2 {
+                    let (ci, fc) = func_ctls[0];
+                    let flbl = crate::sink_slicer::sanitize_ui_label(&fc.name, &format!("第{}项", ci + 1));
+                    steps.push(PasswordStep {
+                        menu_path_id: cur_id,
+                        menu_name: crate::sink_slicer::sanitize_ui_label(&leaf_menu.name, "解锁菜单"),
+                        breadcrumb: cur_crumb.clone(),
+                        control_index: ci,
+                        label: flbl.clone(),
+                        parameter: fc.parameter.clone(),
+                        value: if fc.control_type == 102 && fc.value.abs() < 1e-6 {
+                            1.0
+                        } else {
+                            fc.value
+                        },
+                        control_type: fc.control_type,
+                    });
+                }
+            }
             let display_code = if tokens.iter().all(|t| t.chars().count() == 1) {
                 tokens.join("")
             } else {
