@@ -200,8 +200,20 @@ pub fn analyze_v3(model: &AvatarBundleModel) -> Vec<V3Finding> {
             if m.states.len() < 2 {
                 continue;
             }
-            let (start_st, start_loco_locked, start_track_locked) =
+            let (mut start_st, mut start_loco_locked, mut start_track_locked) =
                 settle_single_machine_startup(model, c_idx, m);
+
+            if !start_loco_locked && start_track_locked < 2 {
+                if let Some(lock_st) = m.states.iter().find(|s| {
+                    s.locomotion
+                        .as_ref()
+                        .map(|l| l.disable_locomotion)
+                        .unwrap_or(false)
+                }) {
+                    start_st = lock_st.index;
+                    start_loco_locked = true;
+                }
+            }
 
             let (mut dist, mut has_rejection_on_path) = compute_guarded_distances(m, start_st);
             if start_st != m.default_state {
@@ -1426,7 +1438,35 @@ fn extract_unified_target_plans(
         }
     }
 
-    if let Some(steps) = find_shortest_guarded_edge_sequence(gm, start_st, goal_state, &vm.param_idx) {
+    let menu_param_idxs: HashSet<usize> = vm
+        .param_idx
+        .iter()
+        .filter(|(pn, _)| {
+            model.menus.values().any(|menu| {
+                menu.controls.iter().any(|c| {
+                    c.parameter == **pn || c.sub_parameters.iter().any(|sp| sp == *pn)
+                })
+            })
+        })
+        .map(|(_, &i)| i)
+        .collect();
+    if let Some(steps) = find_shortest_guarded_edge_sequence(
+        gm,
+        start_st,
+        goal_state,
+        &vm.param_idx,
+        Some((&menu_param_idxs, &boot.params)),
+    ) {
+        if steps.len() >= 2 {
+            plans.push(TargetPlan::SequentialEdges {
+                m_pos: vm.goal_pos,
+                steps,
+            });
+        }
+    }
+    if let Some(steps) =
+        find_shortest_guarded_edge_sequence(gm, start_st, goal_state, &vm.param_idx, None)
+    {
         if steps.len() >= 2 {
             plans.push(TargetPlan::SequentialEdges {
                 m_pos: vm.goal_pos,
@@ -1565,8 +1605,22 @@ fn extract_unified_target_plans(
                     }
                 }
             }
+            if let Some(steps) = find_shortest_guarded_edge_sequence(
+                um,
+                u_start,
+                t_st,
+                &vm.param_idx,
+                Some((&menu_param_idxs, &boot.params)),
+            ) {
+                if steps.len() >= 2 {
+                    plans.push(TargetPlan::SequentialEdges {
+                        m_pos: pos,
+                        steps,
+                    });
+                }
+            }
             if let Some(steps) =
-                find_shortest_guarded_edge_sequence(um, u_start, t_st, &vm.param_idx)
+                find_shortest_guarded_edge_sequence(um, u_start, t_st, &vm.param_idx, None)
             {
                 if steps.len() >= 2 {
                     plans.push(TargetPlan::SequentialEdges {
@@ -1590,6 +1644,7 @@ fn find_shortest_guarded_edge_sequence(
     start: usize,
     goal: usize,
     param_idx: &HashMap<String, usize>,
+    menu_filter: Option<(&HashSet<usize>, &[f32])>,
 ) -> Option<Vec<(usize, Vec<(usize, i32, f32)>)>> {
     let n = m.states.len();
     if start >= n || goal >= n || start == goal {
@@ -1616,6 +1671,16 @@ fn find_shortest_guarded_edge_sequence(
                 .filter(|c| c.mode != 5 && !is_builtin_vrc_param(&c.param_name))
                 .filter_map(|c| Some((*param_idx.get(&c.param_name)?, c.mode, c.threshold)))
                 .collect();
+            if let Some((menu_pis, boot_params)) = menu_filter {
+
+                let blocked_by_non_menu = conds.iter().any(|&(pi, mode, th)| {
+                    !menu_pis.contains(&pi)
+                        && !eval_condition_scalar(mode, boot_params.get(pi).copied().unwrap_or(0.0), th)
+                });
+                if blocked_by_non_menu {
+                    continue;
+                }
+            }
             visited[v] = true;
             parent[v] = Some((u, conds));
             q.push_back(v);
@@ -1809,36 +1874,37 @@ fn solve_with_unified_plans(
             && seen_cp.insert(ct.parameter.clone())
         {
             if let Some(&pi) = vm.param_idx.get(&ct.parameter) {
-                let mut cb = V3Snap {
-                    states: vm.machines.iter().map(|m| m.default_state).collect(),
-                    params: vm.initial_params.clone(),
-                };
-                cb.params[pi] = 1.0;
-                for pos in 0..vm.machines.len() {
-                    vm.exec_entry(pos, cb.states[pos], &mut cb.params);
-                }
-                for _ in 0..4 {
-                    let before = cb.states.clone();
-                    vm.settle_cycle(&mut cb, false);
-                    if cb.states == before {
-                        break;
+                let mut seen_cb: HashSet<Vec<usize>> = HashSet::new();
+
+                for hold_cycles in [1usize, 2, 4] {
+                    let mut cb = V3Snap {
+                        states: vm.machines.iter().map(|m| m.default_state).collect(),
+                        params: vm.initial_params.clone(),
+                    };
+                    cb.params[pi] = 1.0;
+                    for pos in 0..vm.machines.len() {
+                        vm.exec_entry(pos, cb.states[pos], &mut cb.params);
                     }
-                }
-                if !vm.is_goal(&cb) {
-                    boot_modes.push((cb.clone(), false, Some(ct.parameter.clone())));
-                }
-                cb.params[pi] = 0.0;
-                for _ in 0..4 {
-                    let before = cb.states.clone();
-                    vm.settle_cycle(&mut cb, false);
-                    if cb.states == before {
-                        break;
+                    for _ in 0..hold_cycles {
+                        vm.settle_cycle(&mut cb, false);
                     }
-                }
-                if !vm.is_goal(&cb)
-                    && (cb.states != normal_boot.states || cb.params != normal_boot.params)
-                {
-                    boot_modes.push((cb, false, Some(ct.parameter.clone())));
+                    if hold_cycles == 4 && !vm.is_goal(&cb) && seen_cb.insert(cb.states.clone()) {
+                        boot_modes.push((cb.clone(), false, Some(ct.parameter.clone())));
+                    }
+                    cb.params[pi] = 0.0;
+                    for _ in 0..4 {
+                        let before = cb.states.clone();
+                        vm.settle_cycle(&mut cb, false);
+                        if cb.states == before {
+                            break;
+                        }
+                    }
+                    if !vm.is_goal(&cb)
+                        && (cb.states != normal_boot.states || cb.params != normal_boot.params)
+                        && seen_cb.insert(cb.states.clone())
+                    {
+                        boot_modes.push((cb, false, Some(ct.parameter.clone())));
+                    }
                 }
             }
             if seen_cp.len() >= 4 {
@@ -1957,13 +2023,28 @@ fn solve_with_goal_distance_astar(
         }
     }
 
+    let mut by_param: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut by_menu: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
     for (i, a) in actions.iter().enumerate() {
+        by_param.entry(a.parameter.as_str()).or_default().push(i);
         by_menu.entry(a.menu_id).or_default().push(i);
     }
-    let mut groups: Vec<Vec<usize>> = by_menu.into_values().filter(|g| g.len() >= 2 && g.len() <= 16).collect();
-    if actions.len() <= 16 && groups.len() > 1 {
-        groups.push((0..actions.len()).collect());
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for g in by_param.into_values() {
+        if g.len() >= 2 && g.len() <= 16 && !groups.contains(&g) {
+            groups.push(g);
+        }
+    }
+    if actions.len() <= 16 {
+        let all_g: Vec<usize> = (0..actions.len()).collect();
+        if all_g.len() >= 2 && !groups.contains(&all_g) {
+            groups.push(all_g);
+        }
+    }
+    for g in by_menu.into_values() {
+        if g.len() >= 2 && g.len() <= 16 && !groups.contains(&g) {
+            groups.push(g);
+        }
     }
 
     let snap_sig = |s: &V3Snap| -> (Vec<usize>, Vec<i32>) {
@@ -2451,7 +2532,11 @@ fn verify_and_format(
         let orig_menu = orig_act.menu_id;
         let mut pos_rej = 0usize;
         for alt_act in all_actions {
-            if alt_act.menu_id != orig_menu || alt_act.ctl_index == orig_act.ctl_index {
+            let same_menu = alt_act.menu_id == orig_menu && alt_act.ctl_index != orig_act.ctl_index;
+            let same_param = !orig_act.parameter.is_empty()
+                && alt_act.parameter == orig_act.parameter
+                && (alt_act.value - orig_act.value).abs() > 1e-4;
+            if !same_menu && !same_param {
                 continue;
             }
             let mut st = boot.clone();

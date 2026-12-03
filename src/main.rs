@@ -835,7 +835,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut wb = WindowBuilder::new()
-        .with_title("VRChat Avatar 密码分析工具 v3.0.3  —  [开源本机版]")
+        .with_title("VRChat Avatar 密码分析工具 v3.0.4  —  [开源本机版]")
         .with_inner_size(LogicalSize::new(960.0, 820.0))
         .with_min_inner_size(LogicalSize::new(820.0, 620.0));
     if let Some(icon) = load_window_icon() {
