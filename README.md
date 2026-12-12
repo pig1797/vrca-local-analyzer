@@ -54,3 +54,13 @@ Output binary: `target/release/vrca-reverse-unlocker.exe` (statically linked `/M
 ## License
 
 Licensed under [GNU AGPL v3.0](LICENSE) (`AGPL-3.0-only`). Use only on avatar files you own or are legally authorized to inspect.
+
+<details>
+<summary>Multilingual Summary (简体中文 / 繁體中文 / 日本語 / 한국어)</summary>
+
+- **简体中文**：VRChat 模型（.vrca）离线密码锁分析、密码查找、交互式表情轮盘预览与无损解锁/移除密码锁工具（纯 Rust 单文件，内置中英日韩切换）。
+- **繁體中文**：VRChat 模型（.vrca）離線密碼鎖分析、互動輪盤預覽與無損解鎖/移除密碼鎖工具（純 Rust 單檔案）。
+- **日本語**：VRChat アバター（.vrca）向けオフライン パスワード ロック解析・アンロック・無劣化ロック解除・ラジアルメニュー図譜ツール（Pure Rust 単一ファイル、日本語 UI 内蔵）。
+- **한국어**：VRChat 아바타(.vrca) 오프라인 비밀번호 잠금 분석, 비밀번호 찾기, 라디얼 메뉴 휠 미리보기 및 무손실 잠금 해제 도구 (Pure Rust 단일 파일, 한국어 UI 내장).
+
+</details>
