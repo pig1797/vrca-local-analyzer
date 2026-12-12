@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe"><img src="assets/badges/download-exe.svg" alt="Download .EXE" height="48" /></a>
+  <a href="https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe"><img src="assets/badges/download-exe-ko.svg" alt="Download .EXE" height="48" /></a>
 </p>
 
 > [!TIP]
