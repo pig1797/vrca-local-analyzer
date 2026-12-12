@@ -148,6 +148,20 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     display: flex; align-items: center; justify-content: center;
     font-size: 11.5px; font-weight: 700; color: var(--text);
   }
+  .hdr-lang-bar {
+    position: absolute; right: 152px; top: 51px;
+    display: flex; gap: 4px; z-index: 4;
+  }
+  .hdr-lang-btn {
+    background: rgba(12, 18, 35, 0.85); color: var(--muted);
+    border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 7px;
+    padding: 5px 8px; font-size: 11px; cursor: pointer; font-family: inherit;
+  }
+  .hdr-lang-btn:hover { color: #fff; border-color: var(--cyan); }
+  .hdr-lang-btn.active {
+    background: rgba(0, 229, 255, 0.22); border-color: var(--cyan);
+    color: #fff; font-weight: 700;
+  }
 
   .source-panel {
     height: 94px;
@@ -397,6 +411,12 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     <div class="hdr-ver">PASSWORD ANALYSIS / SAFE LOCK REMOVAL</div>
     <div class="hdr-disc">仅供自有/已授权模型使用  |  高置信度识别与安全移除  |  纯本机无损离线引擎</div>
     <div class="hdr-mode">LIVE SYSTEM</div>
+    <div class="hdr-lang-bar" id="lang-bar">
+      <button class="hdr-lang-btn" data-lang="zh" type="button">中文</button>
+      <button class="hdr-lang-btn" data-lang="en" type="button">EN</button>
+      <button class="hdr-lang-btn" data-lang="ja" type="button">日本語</button>
+      <button class="hdr-lang-btn" data-lang="ko" type="button">한국어</button>
+    </div>
     <div class="hdr-badge">开源免卡密</div>
   </div>
 
@@ -1467,6 +1487,152 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
       }
     }
   };
+
+  const I18N_DICT = {
+    "松开鼠标载入 .vrca 模型文件": { en: "Drop .vrca avatar file here", ja: ".vrca ファイルをドロップして読込", ko: ".vrca 아바타 파일을 여기에 놓으세요" },
+    "仅供自有/已授权模型使用  |  高置信度识别与安全移除  |  纯本机无损离线引擎": {
+      en: "Authorized avatars only  |  High-confidence solver & safe removal  |  100% offline engine",
+      ja: "所有・許諾済みアバター専用  |  高精度解析＆安全ロック解除  |  完全オフライン動作",
+      ko: "소유·허가된 아바타 전용  |  고신뢰 분석 및 안전 잠금 해제  |  100% 오프라인 엔진"
+    },
+    "开源免卡密": { en: "Open Source", ja: "オープンソース", ko: "오픈 소스" },
+    ".vrca 支持头像密码分析、菜单轮盘预览与一键无损移除密码锁": {
+      en: "Supports .vrca password analysis, radial menu wheel preview, and lossless lock removal",
+      ja: ".vrca のパスワード解析・ラジアルメニュー表示・無劣化ロック解除に対応",
+      ko: ".vrca 비밀번호 분석, 라디얼 메뉴 휠 미리보기 및 무손실 잠금 해제 지원"
+    },
+    "拖入 .vrca 文件到此窗口，或点击右侧「浏览文件」…": {
+      en: "Drag & drop a .vrca file here, or click Browse...",
+      ja: ".vrca ファイルをドラッグ＆ドロップ、または「参照」をクリック...",
+      ko: ".vrca 파일을 드래그 앤 드롭하거나 우측 「파일 찾기」를 클릭하세요..."
+    },
+    "浏览文件": { en: "Browse", ja: "参照", ko: "파일 찾기" },
+    "SCAN  分析密码": { en: "SCAN  Analyze", ja: "SCAN  パスワード解析", ko: "SCAN  비밀번호 분석" },
+    "UNLOCK  移除密码锁": { en: "UNLOCK  Remove Lock", ja: "UNLOCK  ロック解除", ko: "UNLOCK  잠금 해제" },
+    "请选择或拖入 .vrca 文件，然后选择对应操作": {
+      en: "Select or drop a .vrca file, then choose an action",
+      ja: ".vrca ファイルを選択またはドロップしてください",
+      ko: ".vrca 파일을 선택하거나 드래그한 뒤 작업을 선택하세요"
+    },
+    "← 返回结果": { en: "← Back", ja: "← 結果へ戻る", ko: "← 결과로 돌아가기" },
+    "正在解析菜单…": { en: "Parsing menu...", ja: "メニュー解析中...", ko: "메뉴 분석 중..." },
+    "重置引导": { en: "Reset Guide", ja: "ガイドリセット", ko: "가이드 초기화" },
+    "清空": { en: "Clear", ja: "クリア", ko: "지우기" },
+    "保存日志": { en: "Save Log", ja: "ログ保存", ko: "로그 저장" },
+    "打开导出": { en: "Open Output", ja: "出力を開く", ko: "출력 폴더 열기" },
+    "选择目录": { en: "Output Dir", ja: "出力先選択", ko: "출력 폴더 선택" },
+    "菜单图谱": { en: "Menu Wheel", ja: "メニュー図譜", ko: "메뉴 휠" },
+    "复制密码": { en: "Copy Code", ja: "コピー", ko: "비밀번호 복사" },
+    "轮盘引导": { en: "Wheel Guide", ja: "ホイール案内", ko: "휠 가이드" },
+    "✓ 已生成永久去锁模型并通过独立复解析与第 0 帧稳态校验！": {
+      en: "✓ Unlocked avatar saved and verified via independent re-parse & frame-0 check!",
+      ja: "✓ ロック解除済みファイルを生成し、独立再パースと 0 フレーム検証を通過しました！",
+      ko: "✓ 영구 잠금 해제 아바타가 생성되었으며 독립 재파싱 및 0프레임 검증을 통과했습니다!"
+    }
+  };
+
+  const I18N_PREFIXES = [
+    ["欢迎使用 VRChat Avatar 密码分析工具（纯 Rust 反向切片开源版）。", {
+      en: "Welcome to VRCA Reverse Unlocker (Pure Rust Open-Source Edition).",
+      ja: "VRCA Reverse Unlocker（Pure Rust オープンソース版）へようこそ。",
+      ko: "VRCA Reverse Unlocker (Pure Rust 오픈소스 에디션)에 오신 것을 환영합니다."
+    }],
+    ["请选择或拖入 .vrca 模型文件，点击「SCAN 分析密码」或「UNLOCK 移除密码锁」。", {
+      en: "Drop or browse a .vrca file, then click SCAN or UNLOCK.",
+      ja: ".vrca ファイルを選択し、「SCAN」または「UNLOCK」をクリックしてください。",
+      ko: ".vrca 파일을 선택하거나 드롭한 뒤 SCAN 또는 UNLOCK을 클릭하세요."
+    }],
+    ["高可信密码", { en: "High-Confidence Code", ja: "高信頼パスワード", ko: "고신뢰 비밀번호" }],
+    ["参考候选", { en: "Candidate", ja: "候補", ko: "후보" }],
+    ["菜单解析失败:", { en: "Menu parse failed:", ja: "メニュー解析失敗:", ko: "메뉴 분석 실패:" }],
+    ["操作未完成:", { en: "Operation failed:", ja: "処理失敗:", ko: "작업 실패:" }],
+    ["导出目录:", { en: "Output Dir:", ja: "出力先:", ko: "출력 폴더:" }]
+  ];
+
+  function detectLang() {
+    try {
+      const s = localStorage.getItem("vrca_unlocker_lang");
+      if (s && ["zh", "en", "ja", "ko"].includes(s)) return s;
+    } catch (e) {}
+    const n = (navigator.language || "en").toLowerCase();
+    if (n.startsWith("zh")) return "zh";
+    if (n.startsWith("ja")) return "ja";
+    if (n.startsWith("ko")) return "ko";
+    return "en";
+  }
+
+  let curLang = detectLang();
+  let trBusy = false;
+
+  function trText(raw) {
+    if (!raw || curLang === "zh") return raw;
+    const trimmed = raw.trim();
+    if (!trimmed) return raw;
+    const hit = I18N_DICT[trimmed];
+    if (hit && hit[curLang]) return raw.replace(trimmed, hit[curLang]);
+    let out = raw;
+    let changed = false;
+    for (const [k, m] of I18N_PREFIXES) {
+      if (out.includes(k) && m[curLang]) {
+        out = out.split(k).join(m[curLang]);
+        changed = true;
+      }
+    }
+    return changed ? out : raw;
+  }
+
+  function applyI18n(root) {
+    if (!root) return;
+    trBusy = true;
+    try {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = w.nextNode())) {
+        const p = node.parentElement;
+        if (!p) continue;
+        const tag = p.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "CODE") continue;
+        if (p.closest && p.closest("#lang-bar")) continue;
+        if (node._zhText === undefined) node._zhText = node.nodeValue;
+        const nextVal = curLang === "zh" ? node._zhText : trText(node._zhText);
+        if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+      }
+      root.querySelectorAll("input[placeholder]").forEach(el => {
+        if (el._zhPh === undefined) el._zhPh = el.getAttribute("placeholder") || "";
+        const nextPh = curLang === "zh" ? el._zhPh : trText(el._zhPh);
+        if (el.getAttribute("placeholder") !== nextPh) el.setAttribute("placeholder", nextPh);
+      });
+    } finally {
+      trBusy = false;
+    }
+  }
+
+  function setLang(lang) {
+    if (!["zh", "en", "ja", "ko"].includes(lang)) return;
+    curLang = lang;
+    try { localStorage.setItem("vrca_unlocker_lang", lang); } catch (e) {}
+    document.querySelectorAll("#lang-bar .hdr-lang-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.lang === lang);
+    });
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
+    applyI18n(document.body);
+  }
+
+  document.querySelectorAll("#lang-bar .hdr-lang-btn").forEach(b => {
+    b.addEventListener("click", () => setLang(b.dataset.lang));
+  });
+
+  let i18nQueued = false;
+  new MutationObserver(() => {
+    if (trBusy || curLang === "zh" || i18nQueued) return;
+    i18nQueued = true;
+    Promise.resolve().then(() => {
+      i18nQueued = false;
+      if (!trBusy && curLang !== "zh") applyI18n(document.body);
+    });
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+  setLang(curLang);
 })();
 </script>
 </body>

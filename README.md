@@ -1,34 +1,46 @@
-# VRCA Reverse Unlocker v2.0
+<p align="center">
+  <strong>English</strong> |
+  <a href="README.zh-CN.md">简体中文</a> |
+  <a href="README.ja.md">日本語</a> |
+  <a href="README.ko.md">한국어</a>
+</p>
 
-纯本地运行的 VRChat Avatar (.vrca) 密码分析与无损去锁桌面工具。单文件原生 EXE，无卡密、无登录、不联网、不修改原始文件。
+# VRCA Reverse Unlocker v3.0
 
-## 下载使用（Windows x64）
+A 100% local, offline, single-file Rust + WebView2 desktop tool for analyzing VRChat Avatar (`.vrca`) password locks, previewing expression menus with real decoded Unity textures, and performing surgical lossless lock removal. No license key, no login, no network traffic, and original files are never modified.
 
-直接下载单文件版：[VRCA-ReverseUnlocker.exe（约 2.17 MiB）](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe) · [查看所有版本](https://github.com/pig1797/vrca-local-analyzer/releases)
+## Download (Windows x64)
 
-- 当前版本：2.0.0
-- SHA-256：8DC0D280BE981904A86B8BBC17E2F4DD7F2383C5697C333195C78D31775BF355
-- 运行环境：Windows 10 / 11 x64（调用系统内置 Microsoft Edge WebView2 Runtime，无需安装 Python 或额外 DLL）
+Direct single-file download: **[VRCA-ReverseUnlocker.exe (~2.5 MiB)](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe)** · [All Releases](https://github.com/pig1797/vrca-local-analyzer/releases)
 
-### 基本步骤
+- Requirements: Windows 10 / 11 x64 (uses built-in Microsoft Edge WebView2 Runtime; zero Python or external DLL dependencies)
+- **Built-in 4-Language Live UI**: Auto-detects system language and supports instant switching between `中文 / EN / 日本語 / 한국어` in the top-right header without restarting.
 
-1. 双击打开 VRCA-ReverseUnlocker.exe。
-2. 将 .vrca 文件拖入窗口，或点击 **浏览文件** 选择。
-3. 选择操作：
-   - **逆向分析密码**：定位封锁状态机并反推解锁序列，支持在交互轮盘中查看真实菜单图标并逐步引导。
-   - **菜单图谱**：直接预览模型表达式菜单结构、参数绑定与真实贴图图标。
-   - **移除密码锁**：原位等长修改封锁状态层并阻断回锁边，保留未改动资源块，经独立二次复解析及第 0 帧稳态校验后另存为 *_已去锁.vrca。
+## Features
 
-## 从源码编译
+- **Zero-Blacklist Symbolic Lock Solver (v3 Engine)**: Traces backward from lock sinks (occlusion meshes, built-in Unity primitives, sticky Locomotion/Tracking locks, delayed irreversible traps, submenu mazes, contact pulse-width gates) and verifies candidates against sibling wrong-code rejection.
+- **Interactive Radial Menu Wheel**: Previews real Unity `Texture2D` menu icons (DXT1/DXT5/BC7/ETC/ASTC/Crunch/RGBA32 decoded in pure Rust) with step-by-step golden highlight guidance.
+- **Lossless Surgical Lock Removal**: Performs in-place equal-length patching of lock layers while preserving untouched blocks, verified via independent re-parse and frame-0 steady-state checks, saving to `*_已去锁.vrca`.
 
-需要 Rust 工具链（MSVC x86_64-pc-windows-msvc）：
+### Quick Steps
+
+1. Double-click `VRCA-ReverseUnlocker.exe`.
+2. Drag and drop a `.vrca` file into the window, or click **Browse**.
+3. Choose an operation:
+   - **SCAN**: Locate lock state machines, solve unlock sequences, and step through the interactive radial wheel.
+   - **Menu Wheel**: Directly inspect expression menus, parameter bindings, and real texture icons.
+   - **UNLOCK**: Surgically disable lock layers and save a verified unlocked copy without touching the original file.
+
+## Build from Source
+
+Requires Windows x64 Rust (`x86_64-pc-windows-msvc`):
 
 ```powershell
 cargo build --release
 ```
 
-编译产物位于 	arget/release/vrca-reverse-unlocker.exe。
+Output binary: `target/release/vrca-reverse-unlocker.exe` (statically linked `/MT`).
 
-## 许可证
+## License
 
-本项目源码采用 [GNU AGPL v3.0](LICENSE)（AGPL-3.0-only）开源发布。请仅对本人拥有或已获合法授权的模型文件使用本工具。
+Licensed under [GNU AGPL v3.0](LICENSE) (`AGPL-3.0-only`). Use only on avatar files you own or are legally authorized to inspect.
