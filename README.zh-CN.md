@@ -11,19 +11,20 @@
 
 > [!TIP]
 > 直接点上方蓝色渐变按钮下载 .exe 双击即用（**不要点**右上角绿色 Code → Download ZIP，那个是源码）· [查看所有版本](https://github.com/pig1797/vrca-local-analyzer/releases)
-# VRCA Reverse Unlocker v3.0
+# VRCA Reverse Unlocker v3.1
 
 纯本地运行的 VRChat Avatar (`.vrca`) 密码分析与无损去锁桌面工具。单文件原生 Rust + WebView2 EXE，无卡密、无登录、不联网、不修改原始文件，**内置中 / 英 / 日 / 韩四语实时自由切换**。
 
 ## 下载使用（Windows x64）
 
-直接下载单文件版：**[VRCA-ReverseUnlocker.exe（约 2.5 MiB）](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe)** · [查看所有版本](https://github.com/pig1797/vrca-local-analyzer/releases)
+直接下载单文件版：**[VRCA-ReverseUnlocker.exe（约 2.6 MiB）](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe)** · [查看所有版本](https://github.com/pig1797/vrca-local-analyzer/releases)
 
 - 运行环境：Windows 10 / 11 x64（调用系统内置 Microsoft Edge WebView2 Runtime，无需安装 Python 或额外 DLL）
 - 多语言支持：启动自动识别系统语言，右上角随时一键切换 `中文 / EN / 日本語 / 한국어`，免重启即时生效。
 
 ## 核心能力
 
+- **AjisaiFlow 加密保护离线解耦适配（v3.1 新增）**：自动识别 AjisaiFlow 材质与网格加密，通过动态加载的轻量 OpenCL GPU 扫描离线恢复 32-bit 贴图密钥 `TK`（显存仅占约 4 KB、小批次防 TDR 黑屏重置、主流独显约 0.3 秒完成，无显卡驱动机器零依赖兼容常规密码锁），并执行四层原位等长无损去锁（静态写入材质 `_AR_TK0..3` + 还原锁定 `SkinnedMeshRenderer` 内置形态键权重至 `100.0` + 静音 FX 贴图覆写层 + 切换渲染/形态解锁层并阻断回锁边），无需重压贴图或重编 Shader。
 - **零名称黑名单通用符号求解引擎（v3）**：从遮挡网格/内置几何体/粘性 Locomotion & Tracking 锁/延时自锁陷阱/多层子菜单迷宫/Contact 脉冲门禁反向因果切片，并执行全键盘/兄弟项错码拦截验证。
 - **交互式表情轮盘 + 真实贴图图标**：纯 Rust 解码 Unity `Texture2D`（DXT1/DXT5/BC7/ETC/ASTC/Crunch/RGBA32）图标，支持金色高亮逐步引导点击。
 - **原位等长无损去锁**：精准改写封锁状态层并阻断回锁边，保留未改动资源块，经独立二次复解析及第 0 帧稳态校验后另存为 `*_已去锁.vrca`。

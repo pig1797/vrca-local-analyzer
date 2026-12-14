@@ -15,19 +15,20 @@
 > - **日本語：** 上の青いボタンから **.exe** を直接ダウンロードしてください（右上の **Code → Download ZIP** ではありません）· [日本語](README.ja.md)
 > - **한국어：** 위 파란색 버튼을 눌러 **.exe** 를 바로 다운로드하세요 (**Code → Download ZIP** 아님) · [한국어](README.ko.md)
 
-# VRCA Reverse Unlocker v3.0
+# VRCA Reverse Unlocker v3.1
 
 A 100% local, offline, single-file Rust + WebView2 desktop tool for analyzing VRChat Avatar (`.vrca`) password locks, previewing expression menus with real decoded Unity textures, and performing surgical lossless lock removal. No license key, no login, no network traffic, and original files are never modified.
 
 ## Download (Windows x64)
 
-Direct single-file download: **[VRCA-ReverseUnlocker.exe (~2.5 MiB)](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe)** · [All Releases](https://github.com/pig1797/vrca-local-analyzer/releases)
+Direct single-file download: **[VRCA-ReverseUnlocker.exe (~2.6 MiB)](https://github.com/pig1797/vrca-local-analyzer/releases/latest/download/VRCA-ReverseUnlocker.exe)** · [All Releases](https://github.com/pig1797/vrca-local-analyzer/releases)
 
 - Requirements: Windows 10 / 11 x64 (uses built-in Microsoft Edge WebView2 Runtime; zero Python or external DLL dependencies)
 - **Built-in 4-Language Live UI**: Auto-detects system language and supports instant switching between `中文 / EN / 日本語 / 한국어` in the top-right header without restarting.
 
 ## Features
 
+- **AjisaiFlow Encryption Offline Decoupling (New in v3.1)**: Automatically detects AjisaiFlow material/mesh encryption, recovers the 32-bit texture key (`TK`) offline via lightweight dynamically loaded OpenCL GPU scanning (~4 KB VRAM, batched to prevent TDR, ~0.3s on mid/high-end GPUs, zero static DLL dependency on machines without GPU drivers), and performs 4-layer equal-length surgical unlocking (static material `_AR_TK0..3` write-back, locked `SkinnedMeshRenderer` built-in restore BlendShape set to `100.0`, FX overwrite layer muting, and renderer/shape unlock state pinning) without recompressing textures or recompiling shaders.
 - **Zero-Blacklist Symbolic Lock Solver (v3 Engine)**: Traces backward from lock sinks (occlusion meshes, built-in Unity primitives, sticky Locomotion/Tracking locks, delayed irreversible traps, submenu mazes, contact pulse-width gates) and verifies candidates against sibling wrong-code rejection.
 - **Interactive Radial Menu Wheel**: Previews real Unity `Texture2D` menu icons (DXT1/DXT5/BC7/ETC/ASTC/Crunch/RGBA32 decoded in pure Rust) with step-by-step golden highlight guidance.
 - **Lossless Surgical Lock Removal**: Performs in-place equal-length patching of lock layers while preserving untouched blocks, verified via independent re-parse and frame-0 steady-state checks, saving to `*_已去锁.vrca`.
