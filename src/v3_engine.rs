@@ -200,7 +200,7 @@ pub fn analyze_v3(model: &AvatarBundleModel) -> Vec<V3Finding> {
             if m.states.len() < 2 {
                 continue;
             }
-            let (mut start_st, mut start_loco_locked, mut start_track_locked) =
+            let (mut start_st, mut start_loco_locked, start_track_locked) =
                 settle_single_machine_startup(model, c_idx, m);
 
             if !start_loco_locked && start_track_locked < 2 {

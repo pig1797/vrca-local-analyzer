@@ -725,7 +725,7 @@ fn read_mesh_shapes_channels_only(
 ) -> Result<TtValue, String> {
     let mut fields = Vec::new();
     for ch in &node.children {
-        if ch.field_name == "channels" {
+        if ch.field_name == "channels" || ch.field_name == "shapes" {
             fields.push((ch.field_name.clone(), read_value(ch, r, ctx, 2)?));
         } else {
             skip_value(ch, r, ctx, 2)?;

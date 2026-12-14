@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(dead_code)]
 
+mod ajisai_unlock;
 mod menu_icons;
 mod serialized_file;
 mod sink_slicer;
@@ -102,7 +103,8 @@ fn perform_scan_with_context(
     let asset = SerializedAssetFile::parse(cab.node.index, cab.node.name, cab.bytes)?;
     let model = AvatarBundleModel::extract(&asset)?;
 
-    let (_sinks, effective_sinks, selected_sink_ids, slice, candidates) =
+    let ajisai = ajisai_unlock::detect_ajisai_profile(&asset, &model);
+    let (_sinks, mut effective_sinks, mut selected_sink_ids, slice, candidates) =
         if override_sink_ids.is_none() {
             let (v3_sinks, v3_cands) = v3_engine::analyze_v3_as_sinks_and_candidates(&model);
             if !v3_cands.is_empty() {
@@ -261,7 +263,66 @@ fn perform_scan_with_context(
         }
     }
 
-    let summary = if let Some(first) = candidates.first() {
+    if ajisai.is_detected() && effective_sinks.is_empty() {
+        let sink = LockSink {
+            sink_id: "ajisai_crypto_lock".to_string(),
+            kind: sink_slicer::SinkKind::GateLatchMachine,
+            kind_label: "AjisaiFlow 加密保护（已适配离线 GPU 解耦）".to_string(),
+            controller_path_id: ajisai
+                .mesh_unlock_layers
+                .first()
+                .map(|x| x.0)
+                .or_else(|| ajisai.tk_fx_layers.first().map(|x| x.0))
+                .unwrap_or(0),
+            controller_name: "AjisaiFlow".to_string(),
+            playable_slot: "FX".to_string(),
+            machine_index: ajisai
+                .mesh_unlock_layers
+                .first()
+                .map(|x| x.1)
+                .unwrap_or(0),
+            layer_name: "AjisaiFlow 加密保护".to_string(),
+            locked_state: 0,
+            locked_state_name: "Encrypted".to_string(),
+            unlock_state: ajisai
+                .mesh_unlock_layers
+                .first()
+                .map(|x| x.2)
+                .unwrap_or(1),
+            unlock_state_name: "Decrypted".to_string(),
+            affected_objects: vec![format!(
+                "{} 个加密材质 / {} 组加密贴图 / {} 个锁定网格",
+                ajisai.ar_material_pids.len(),
+                ajisai.tex_pairs.len(),
+                ajisai.locked_smrs.len()
+            )],
+            affected_game_object_ids: Vec::new(),
+            total_vertices: 0,
+            gate_summary: "已适配 AjisaiFlow 加密效果（GPU 恢复 32-bit TK + 网格还原 + FX 解除）".to_string(),
+            confidence: "high".to_string(),
+            default_selected: true,
+        };
+        selected_sink_ids.push(sink.sink_id.clone());
+        effective_sinks.push(sink);
+    }
+
+    let summary = if ajisai.is_detected() {
+        lines.push(format!(
+            "  <span class=\"log-green\">✓ [AjisaiFlow 加密保护已适配]</span> 检出 {} 个加密材质 / {} 组加密贴图 / {} 个锁定网格",
+            ajisai.ar_material_pids.len(),
+            ajisai.tex_pairs.len(),
+            ajisai.locked_smrs.len()
+        ));
+        lines.push(
+            "  <span class=\"log-gold\">  ↳ 请直接点击上方【UNLOCK 移除密码锁】，将自动通过 GPU 离线恢复贴图密钥并还原全部锁定网格与控制器层</span>"
+                .to_string(),
+        );
+        format!(
+            "✓ 已检出并适配 AjisaiFlow 加密保护（{} 材质 / {} 锁定网格，请直接点击「UNLOCK 移除密码锁」）",
+            ajisai.ar_material_pids.len(),
+            ajisai.locked_smrs.len()
+        )
+    } else if let Some(first) = candidates.first() {
         lines.push(format!(
             "  <span class=\"log-green\">✓ [密码反解成功]</span> 菜单路径: <b>{}</b>  |  密码: <span class=\"log-gold\">{}</span>",
             esc_html(&first.menu_route),
@@ -356,6 +417,18 @@ fn perform_unlock(
         .ok_or("未找到主序列化节点")?;
     let asset = SerializedAssetFile::parse(cab.node.index, cab.node.name, cab.bytes)?;
     let model = AvatarBundleModel::extract(&asset)?;
+    let ajisai = ajisai_unlock::detect_ajisai_profile(&asset, &model);
+    if ajisai.is_detected() {
+        let receipt = ajisai_unlock::execute_ajisai_surgical_unlock(
+            &bundle,
+            &asset,
+            &model,
+            &ajisai,
+            source_path,
+            output_path,
+        )?;
+        return Ok((receipt, t0.elapsed().as_millis()));
+    }
     let (v3_sinks, _) = v3_engine::analyze_v3_as_sinks_and_candidates(&model);
     let mut all_sinks = v3_sinks;
     for ls in detect_lock_sinks(&model) {
