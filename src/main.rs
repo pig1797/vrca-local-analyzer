@@ -908,7 +908,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut wb = WindowBuilder::new()
-        .with_title("VRCA Reverse Unlocker v3.1.1")
+        .with_title("VRCA Reverse Unlocker v3.1.2")
         .with_inner_size(LogicalSize::new(960.0, 820.0))
         .with_min_inner_size(LogicalSize::new(820.0, 620.0));
     if let Some(icon) = load_window_icon() {

@@ -2510,6 +2510,24 @@ fn verify_and_format(
         return None;
     }
 
+    let all_toggles = seq.iter().all(|&ai| actions[ai].control_type == 102);
+    if all_toggles && effect_kind != "LocomotionLock" {
+        let mut has_consec_dup_toggle = false;
+        let mut toggle_counts: HashMap<usize, usize> = HashMap::new();
+        for w in seq.windows(2) {
+            if w[0] == w[1] {
+                has_consec_dup_toggle = true;
+            }
+        }
+        for &ai in &seq {
+            *toggle_counts.entry(ai).or_insert(0) += 1;
+        }
+        let max_same_toggle = toggle_counts.values().copied().max().unwrap_or(0);
+        if has_consec_dup_toggle || max_same_toggle >= 3 {
+            return None;
+        }
+    }
+
     if effect_kind != "LocomotionLock" && !hold_traps && seq.len() <= 3 {
         let rev: Vec<usize> = seq.iter().copied().rev().collect();
         if rev != seq && replay(&rev) {
