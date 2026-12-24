@@ -45,6 +45,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     display: flex; flex-direction: column;
     width: 100%; height: 100%;
     padding: 18px 18px 14px 18px;
+    overflow-y: auto;
   }
 
   .round-panel {
@@ -130,7 +131,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     color: var(--cyan);
   }
   .hdr-disc {
-    position: absolute; left: 42px; right: 170px; top: 82px;
+    position: absolute; left: 42px; right: 20px; top: 82px;
     font-size: 11.5px; color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
@@ -139,17 +140,8 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     font-family: Consolas, monospace; font-size: 13.3px; font-weight: 700;
     color: var(--warn);
   }
-  .hdr-badge {
-    position: absolute; right: 20px; top: 48px;
-    width: 122px; height: 36px; border-radius: 10px;
-    background: linear-gradient(180deg, rgb(90, 56, 90), rgb(60, 26, 60));
-    border: 1px solid rgba(237, 252, 255, 0.42);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 11.5px; font-weight: 700; color: var(--text);
-  }
   .hdr-lang-bar {
-    position: absolute; right: 152px; top: 51px;
+    position: absolute; right: 20px; top: 51px;
     display: flex; gap: 4px; z-index: 4;
   }
   .hdr-lang-btn {
@@ -251,6 +243,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     position: absolute; left: 16px; right: 16px; top: 30px;
     font-size: 12.7px; font-weight: 700; color: var(--warn);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: text;
   }
 
   .out-title-row {
@@ -262,7 +255,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
   }
   .out-stage-wrap {
     position: relative;
-    flex: 1; min-height: 140px;
+    flex: 1; min-height: 96px;
     margin-bottom: 12px;
   }
   .panel-out {
@@ -306,7 +299,8 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     font-family: Consolas, "Microsoft YaHei UI", monospace;
     font-size: 12.7px; line-height: 1.58;
     color: var(--trace-fg);
-    white-space: pre;
+    white-space: pre-wrap;
+    word-break: break-word;
     user-select: text;
     cursor: pointer;
   }
@@ -388,6 +382,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
   .export-hint {
     font-size: 11.5px; color: var(--muted);
     max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: text;
   }
 
   .drop-mask {
@@ -417,7 +412,6 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
       <button class="hdr-lang-btn" data-lang="ja" type="button">日本語</button>
       <button class="hdr-lang-btn" data-lang="ko" type="button">한국어</button>
     </div>
-    <div class="hdr-badge">开源免卡密</div>
   </div>
 
   <div class="round-panel ticks-cyan source-panel">
@@ -481,7 +475,10 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
   const state = {
     busy: false,
     exportDir: "",
+    lastOutputPath: "",
     lastReport: null,
+    candidates: [],
+    candIdx: 0,
     menuLoadedForPath: "",
     avatarName: "",
     wheelMenus: {},
@@ -591,7 +588,11 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
   $("btn-browse").addEventListener("click", () => ipcSend("browse_vrca"));
   $("btn-choose-export").addEventListener("click", () => ipcSend("choose_export_dir"));
   $("btn-open-export").addEventListener("click", () => {
-    ipcSend("open_export_dir", { path: txtVrca.value.trim(), exportDir: state.exportDir });
+    ipcSend("open_export_dir", {
+      path: txtVrca.value.trim(),
+      exportDir: state.exportDir,
+      lastOutputPath: state.lastOutputPath
+    });
   });
   $("btn-save").addEventListener("click", () => {
     ipcSend("save_report", { report: state.lastReport, logText: txtOutput.innerText });
@@ -601,6 +602,18 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     txtOutput.innerHTML = "";
     progFill.style.width = "0%";
     elapsedTag.textContent = "";
+    state.lastReport = null;
+    state.lastOutputPath = "";
+    state.candidates = [];
+    state.candIdx = 0;
+  });
+  document.addEventListener("keydown", ev => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "o") {
+      ev.preventDefault();
+      if (!state.busy) ipcSend("browse_vrca");
+    } else if (ev.key === "Escape" && pnlWheel.classList.contains("visible")) {
+      pnlWheel.classList.remove("visible");
+    }
   });
 
   $("btn-scan").addEventListener("click", () => {
@@ -656,13 +669,18 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
     if (state.activeGuide) startWheelGuide(state.activeGuide);
   });
 
-  function renderCandidateBanner(cands) {
-    if (!cands || !cands.length) {
+  function renderCandidateBanner(cands, idx = 0) {
+    state.candidates = cands || [];
+    if (!state.candidates.length) {
       candBar.innerHTML = "";
       return;
     }
-    const c = cands[0];
+    state.candIdx = Math.max(0, Math.min(idx, state.candidates.length - 1));
+    const c = state.candidates[state.candIdx];
     const confLabel = c.confidence === "high" ? "高可信 · 帧级验证通过" : "参考候选 · 含前置条件";
+    const multiNav = state.candidates.length > 1
+      ? `<button class="cand-btn" id="btn-cand-prev" type="button">◀</button><span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--muted);">${state.candIdx + 1}/${state.candidates.length}</span><button class="cand-btn" id="btn-cand-next" type="button">▶</button>`
+      : "";
     candBar.innerHTML = `
       <div class="cand-banner">
         <div>
@@ -671,6 +689,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
           <div class="cand-sub">${escHtml(c.method)} · 错码拒绝校验 ${c.verified_negative_rejections} 项</div>
         </div>
         <div class="cand-btns">
+          ${multiNav}
           <button class="cand-btn" id="btn-copy-pw" type="button">复制密码</button>
           <button class="cand-btn gold" id="btn-guide-pw" type="button">打开轮盘引导 →</button>
         </div>
@@ -685,6 +704,20 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
       pnlWheel.classList.add("visible");
       requestAnimationFrame(drawWheel);
     });
+    if ($("btn-cand-prev")) {
+      $("btn-cand-prev").addEventListener("click", () => {
+        const nextIdx = (state.candIdx - 1 + state.candidates.length) % state.candidates.length;
+        startWheelGuide(state.candidates[nextIdx]);
+        renderCandidateBanner(state.candidates, nextIdx);
+      });
+    }
+    if ($("btn-cand-next")) {
+      $("btn-cand-next").addEventListener("click", () => {
+        const nextIdx = (state.candIdx + 1) % state.candidates.length;
+        startWheelGuide(state.candidates[nextIdx]);
+        renderCandidateBanner(state.candidates, nextIdx);
+      });
+    }
   }
 
   const canvas = $("wheel-canvas");
@@ -1469,6 +1502,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
         break;
       }
       case "unlock_done": {
+        state.lastOutputPath = (msg.receipt && msg.receipt.output_path) || "";
         setBusy(false, "✓ 已生成永久去锁模型并通过独立复解析与第 0 帧稳态校验！", 100, "rgb(144, 238, 144)");
         elapsedTag.textContent = `${msg.elapsed_ms} ms`;
         for (const line of (msg.trace_lines || [])) {
@@ -1855,14 +1889,14 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
 
   function detectLang() {
     try {
-      const s = localStorage.getItem("vrca_unlocker_lang");
+      const s = localStorage.getItem("vrc_tools_lang") || localStorage.getItem("vrca_unlocker_lang");
       if (s && ["zh", "en", "ja", "ko"].includes(s)) return s;
     } catch (e) {}
-    const n = (navigator.language || "en").toLowerCase();
-    if (n.startsWith("zh")) return "zh";
+    const n = (navigator.language || "zh").toLowerCase();
+    if (n.startsWith("en")) return "en";
     if (n.startsWith("ja")) return "ja";
     if (n.startsWith("ko")) return "ko";
-    return "en";
+    return "zh";
   }
 
   let curLang = detectLang();
@@ -1924,7 +1958,7 @@ pub const INDEX_HTML: &str = r##"<!DOCTYPE html>
   function setLang(lang) {
     if (!["zh", "en", "ja", "ko"].includes(lang)) return;
     curLang = lang;
-    try { localStorage.setItem("vrca_unlocker_lang", lang); } catch (e) {}
+    try { localStorage.setItem("vrc_tools_lang", lang); } catch (e) {}
     document.querySelectorAll("#lang-bar .hdr-lang-btn").forEach(b => {
       b.classList.toggle("active", b.dataset.lang === lang);
     });

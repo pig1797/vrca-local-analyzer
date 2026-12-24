@@ -40,6 +40,8 @@ struct JsCommand {
     path: String,
     #[serde(default, rename = "exportDir")]
     export_dir: String,
+    #[serde(default, rename = "lastOutputPath")]
+    last_output_path: String,
     #[serde(default, rename = "sinkIds")]
     sink_ids: Option<Vec<String>>,
     #[serde(default)]
@@ -341,11 +343,11 @@ fn perform_scan_with_context(
         )
     } else if !effective_sinks.is_empty() {
         lines.push(
-            "  <span class=\"log-gold\">[提示] 检出外部 OSC / 防克隆或残缺菜单状态机锁（包内网格完整，无常规菜单按键解，请直接点击上方【UNLOCK 移除密码锁】一键连根拆除！）</span>"
+            "  <span class=\"log-gold\">[提示] 检出外部 OSC / 混淆或接触器门禁状态机封锁层（未找到纯菜单按键解，可尝试点击上方【UNLOCK 移除密码锁】执行拆除与复验）</span>"
                 .to_string(),
         );
         format!(
-            "检出 {} 处无菜单解/OSC 状态机封锁层（网格完整，请直接点击「UNLOCK 移除密码锁」）",
+            "检出 {} 处无菜单解/OSC 状态机封锁层（可尝试点击「UNLOCK 移除密码锁」拆除并复验）",
             effective_sinks.len()
         )
     } else if !model.crypto_indicators.is_empty() {
@@ -666,20 +668,27 @@ fn handle_ipc_command(raw: String, proxy: EventLoopProxy<AppEvent>) {
             });
         }
         "open_export_dir" => {
-            let target_dir = if !cmd.export_dir.trim().is_empty() {
-                PathBuf::from(cmd.export_dir.trim())
-            } else if !cmd.path.trim().is_empty() {
-                Path::new(cmd.path.trim())
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("."))
+            let last_file = cmd.last_output_path.trim();
+            if !last_file.is_empty() && Path::new(last_file).exists() {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{}", last_file))
+                    .spawn();
             } else {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            };
-            let _ = std::fs::create_dir_all(&target_dir);
-            let _ = std::process::Command::new("explorer.exe")
-                .arg(&target_dir)
-                .spawn();
+                let target_dir = if !cmd.export_dir.trim().is_empty() {
+                    PathBuf::from(cmd.export_dir.trim())
+                } else if !cmd.path.trim().is_empty() {
+                    Path::new(cmd.path.trim())
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| PathBuf::from("."))
+                } else {
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                };
+                let _ = std::fs::create_dir_all(&target_dir);
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(&target_dir)
+                    .spawn();
+            }
         }
         "save_report" => {
             std::thread::spawn(move || {
@@ -908,7 +917,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut wb = WindowBuilder::new()
-        .with_title("VRCA Reverse Unlocker v3.1.2")
+        .with_title("VRCA Reverse Unlocker v3.1.3")
         .with_inner_size(LogicalSize::new(960.0, 820.0))
         .with_min_inner_size(LogicalSize::new(820.0, 620.0));
     if let Some(icon) = load_window_icon() {

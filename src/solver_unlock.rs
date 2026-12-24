@@ -2476,6 +2476,83 @@ pub fn execute_surgical_unlock(
         return Err("请至少勾选一项要拆除的封锁终点".to_string());
     }
 
+    let mut target_sinks: Vec<LockSink> = selected_sinks.to_vec();
+    let mut last_remaining = 0usize;
+
+    // 策略 1：优先使用纯净精确模式（不误伤无关层），若解锁后暴露出次级联动锁层则自动合并并迭代收敛（最多 3 轮）
+    for _round in 0..3 {
+        let (rec, remaining, frame0_ok) = run_surgical_unlock_pass(
+            bundle,
+            asset,
+            model,
+            &target_sinks,
+            false,
+            source_path,
+            output_path,
+        )?;
+        if frame0_ok {
+            return Ok(rec);
+        }
+        last_remaining = remaining.len();
+        let mut added = false;
+        for rs in remaining {
+            if !target_sinks.iter().any(|s| {
+                s.controller_path_id == rs.controller_path_id && s.machine_index == rs.machine_index
+            }) {
+                target_sinks.push(rs);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    // 策略 2：若仍需要跨层门禁参数锁存，启用收紧后的切片安全跨层模式再尝试收敛（最多 2 轮）
+    let mut cross_sinks: Vec<LockSink> = target_sinks.clone();
+    for _round in 0..2 {
+        let (rec, remaining, frame0_ok) = run_surgical_unlock_pass(
+            bundle,
+            asset,
+            model,
+            &cross_sinks,
+            true,
+            source_path,
+            output_path,
+        )?;
+        if frame0_ok {
+            return Ok(rec);
+        }
+        last_remaining = remaining.len();
+        let mut added = false;
+        for rs in remaining {
+            if !cross_sinks.iter().any(|s| {
+                s.controller_path_id == rs.controller_path_id && s.machine_index == rs.machine_index
+            }) {
+                cross_sinks.push(rs);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    let _ = std::fs::remove_file(output_path);
+    Err(format!(
+        "复验拦截：写回后仍残留 {last_remaining} 处活动封锁或发生第 0~10 帧回跳，已自动撤回输出文件"
+    ))
+}
+
+fn run_surgical_unlock_pass(
+    bundle: &UnityFsBundle,
+    asset: &SerializedAssetFile,
+    model: &AvatarBundleModel,
+    selected_sinks: &[LockSink],
+    include_gate_latches: bool,
+    source_path: &Path,
+    output_path: &Path,
+) -> Result<(UnlockReceipt, Vec<LockSink>, bool), String> {
     let mut menu_param_set: HashSet<&str> = HashSet::new();
     for menu in model.menus.values() {
         for ctl in &menu.controls {
@@ -2519,33 +2596,34 @@ pub fn execute_surgical_unlock(
                     }
                 }
 
-                if let Some(u_st) = m.states.get(sink.unlock_state) {
-                    if u_st.driver_ops.len() <= 8 {
-                        for op in &u_st.driver_ops {
-                            if op.op_type == 0
-                                && !op.dest_name.is_empty()
-                                && !menu_param_set.contains(op.dest_name.as_str())
-                                && !crate::sink_slicer::is_builtin_vrc_param(&op.dest_name)
-                            {
-                                gate_param_targets.insert(op.dest_name.clone(), op.value);
+                if include_gate_latches {
+                    if let Some(u_st) = m.states.get(sink.unlock_state) {
+                        if u_st.driver_ops.len() <= 8 {
+                            for op in &u_st.driver_ops {
+                                if op.op_type == 0
+                                    && op.value.abs() > 1e-4
+                                    && !op.dest_name.is_empty()
+                                    && !menu_param_set.contains(op.dest_name.as_str())
+                                    && !crate::sink_slicer::is_builtin_vrc_param(&op.dest_name)
+                                {
+                                    gate_param_targets.insert(op.dest_name.clone(), op.value);
+                                }
                             }
                         }
                     }
-                }
 
-                for st in &m.states {
-                    for tr in &st.transitions {
-                        if tr.dest_state == Some(sink.unlock_state) && tr.conditions.len() == 1 {
-                            let c = &tr.conditions[0];
-                            if !menu_param_set.contains(c.param_name.as_str())
-                                && !crate::sink_slicer::is_builtin_vrc_param(&c.param_name)
-                            {
-                                if c.mode == 1 {
-                                    gate_param_targets.insert(c.param_name.clone(), 1.0);
-                                } else if c.mode == 2 {
-                                    gate_param_targets.insert(c.param_name.clone(), 0.0);
-                                } else if c.mode == 6 {
-                                    gate_param_targets.insert(c.param_name.clone(), c.threshold);
+                    for st in &m.states {
+                        for tr in &st.transitions {
+                            if tr.dest_state == Some(sink.unlock_state) && tr.conditions.len() == 1 {
+                                let c = &tr.conditions[0];
+                                if !menu_param_set.contains(c.param_name.as_str())
+                                    && !crate::sink_slicer::is_builtin_vrc_param(&c.param_name)
+                                {
+                                    if c.mode == 1 {
+                                        gate_param_targets.insert(c.param_name.clone(), 1.0);
+                                    } else if c.mode == 6 && c.threshold.abs() > 1e-4 {
+                                        gate_param_targets.insert(c.param_name.clone(), c.threshold);
+                                    }
                                 }
                             }
                         }
@@ -2555,42 +2633,64 @@ pub fn execute_surgical_unlock(
         }
     }
 
-    for ctrl in &model.controllers {
-        if !ctrl.is_active_playable {
-            continue;
-        }
-        for m in &ctrl.machines {
-            if ctrl_machine_targets
-                .get(&ctrl.path_id)
-                .map(|mm| mm.contains_key(&m.machine_index))
-                .unwrap_or(false)
-            {
+    if include_gate_latches && !gate_param_targets.is_empty() {
+        let slice = crate::sink_slicer::build_backward_slice(model, selected_sinks);
+        let sliced_set: HashSet<(i64, usize)> = slice
+            .sliced_machines
+            .iter()
+            .filter_map(|&(ci, mi)| model.controllers.get(ci).map(|c| (c.path_id, mi)))
+            .collect();
+
+        for ctrl in &model.controllers {
+            if !ctrl.is_active_playable {
                 continue;
             }
-            for st in &m.states {
-                if st.index == m.default_state || st.driver_ops.len() > 8 {
+            for m in &ctrl.machines {
+                if !sliced_set.contains(&(ctrl.path_id, m.machine_index)) {
                     continue;
                 }
-                let writes_wanted_gate = st.driver_ops.iter().any(|op| {
-                    op.op_type == 0
-                        && gate_param_targets
-                            .get(&op.dest_name)
-                            .map(|&w| (op.value - w).abs() < 1e-4)
-                            .unwrap_or(false)
-                });
-                if writes_wanted_gate {
-                    ctrl_machine_targets
-                        .entry(ctrl.path_id)
-                        .or_default()
-                        .insert(
-                            m.machine_index,
-                            (
-                                st.index,
-                                SinkKind::GateLatchMachine,
-                                format!("{} (跨层门禁锁存层)", m.layer_name),
-                            ),
-                        );
-                    break;
+                if ctrl_machine_targets
+                    .get(&ctrl.path_id)
+                    .map(|mm| mm.contains_key(&m.machine_index))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                for st in &m.states {
+                    if st.index == m.default_state || st.driver_ops.len() > 8 {
+                        continue;
+                    }
+                    if st.locomotion.as_ref().map(|l| l.disable_locomotion).unwrap_or(false) {
+                        continue;
+                    }
+                    if st
+                        .anim_writes
+                        .iter()
+                        .any(|w| w.attribute_name == "m_IsActive" && w.last_value < 0.5)
+                    {
+                        continue;
+                    }
+                    let writes_wanted_gate = st.driver_ops.iter().any(|op| {
+                        op.op_type == 0
+                            && gate_param_targets
+                                .get(&op.dest_name)
+                                .map(|&w| (op.value - w).abs() < 1e-4)
+                                .unwrap_or(false)
+                    });
+                    if writes_wanted_gate {
+                        ctrl_machine_targets
+                            .entry(ctrl.path_id)
+                            .or_default()
+                            .insert(
+                                m.machine_index,
+                                (
+                                    st.index,
+                                    SinkKind::GateLatchMachine,
+                                    format!("{} (跨层门禁锁存层)", m.layer_name),
+                                ),
+                            );
+                        break;
+                    }
                 }
             }
         }
@@ -2839,26 +2939,24 @@ pub fn execute_surgical_unlock(
     for _ in 0..4 {
         verify_vm.settle_full_cycle(&mut boot_after);
     }
-    let remaining_active_locks = crate::sink_slicer::detect_lock_sinks(&verify_model)
-        .iter()
+    let remaining_sinks: Vec<LockSink> = crate::sink_slicer::detect_lock_sinks(&verify_model)
+        .into_iter()
         .filter(|s| s.default_selected)
-        .count();
-    let frame0_ok = verify_vm.is_goal_reached(&boot_after) && remaining_active_locks == 0;
-    if !frame0_ok {
-        let _ = std::fs::remove_file(output_path);
-        return Err(format!(
-            "复验拦截：写回后仍残留 {remaining_active_locks} 处活动封锁或发生第 0~10 帧回跳，已自动撤回输出文件"
-        ));
-    }
+        .collect();
+    let frame0_ok = verify_vm.is_goal_reached(&boot_after) && remaining_sinks.is_empty();
 
-    Ok(UnlockReceipt {
-        output_path: output_path.display().to_string(),
-        source_sha256: bundle.source_sha256.clone(),
-        output_sha256: verify_bundle.source_sha256,
-        patch_count,
-        total_patched_bytes,
-        reparsed_object_count: verify_asset.objects.len(),
-        frame0_verified_unlocked: frame0_ok,
-        actions,
-    })
+    Ok((
+        UnlockReceipt {
+            output_path: output_path.display().to_string(),
+            source_sha256: bundle.source_sha256.clone(),
+            output_sha256: verify_bundle.source_sha256,
+            patch_count,
+            total_patched_bytes,
+            reparsed_object_count: verify_asset.objects.len(),
+            frame0_verified_unlocked: frame0_ok,
+            actions,
+        },
+        remaining_sinks,
+        frame0_ok,
+    ))
 }
